@@ -30,9 +30,14 @@ concurrency:
 jobs:
   remind:
     runs-on: ubuntu-latest
+    timeout-minutes: 15
     steps:
       - name: Check out the repository
         uses: actions/checkout@v5
+        with:
+          # The commit step rebases on a rejected push, and rebasing a depth-1
+          # clone onto a moved remote is unreliable.
+          fetch-depth: 0
 
       - name: Set up Python
         uses: actions/setup-python@v6
@@ -66,7 +71,22 @@ jobs:
           git add life-admin/AGENDA.md life-admin/state
           if git diff --staged --quiet; then
             echo "Nothing changed."
-          else
-            git commit -m "life-admin: agenda $(date -u +%Y-%m-%d)"
-            git push
+            exit 0
           fi
+          git commit -m "life-admin: agenda $(date -u +%Y-%m-%d)"
+          # A plain push is thrown away if anything else reaches the branch
+          # first. That cost the sibling research-automations repo a day's
+          # output on 2026-12-07, once two workflows there started together.
+          # This repo has one workflow today and will not always, so rebase
+          # onto whatever arrived and try again.
+          for attempt in 1 2 3 4 5; do
+            if git push; then
+              echo "Pushed on attempt $attempt."
+              exit 0
+            fi
+            echo "Push rejected on attempt $attempt; rebasing onto origin/main."
+            git pull --rebase --autostash origin main || exit 1
+            sleep $((attempt * 5))
+          done
+          echo "Still could not push after 5 attempts." >&2
+          exit 1
